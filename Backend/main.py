@@ -1,11 +1,15 @@
-
+import os  # ADDED (fix 2/3): needed for the debug flag and rate-limit toggle
 from pathlib import Path
 from uuid import UUID
 from tempfile import TemporaryDirectory
 from werkzeug.utils import secure_filename
 from werkzeug.exceptions import HTTPException
+from werkzeug.middleware.proxy_fix import ProxyFix  # ADDED (fix 3): real client IP behind Render's proxy
 from dotenv import load_dotenv
 from flask import Flask, abort, jsonify, render_template, request
+from flask_limiter import Limiter  # ADDED (fix 3): rate limiting
+from flask_limiter.util import get_remote_address  # ADDED (fix 3)
+from PIL import Image  # ADDED (fix 4): real image validation
 
 # Load project environment variables
 load_dotenv(
@@ -34,6 +38,22 @@ app = Flask(
     static_url_path="/static",
 )
 app.config["MAX_CONTENT_LENGTH"] = 10 * 1024 * 1024
+
+# ==== SECURITY FIX 3 (ADDED): rate limiting + proxy-aware client IP ====
+# Render puts a proxy in front of the app. Without ProxyFix every visitor
+# would look like the same IP and the limiter would block everyone together.
+app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1)
+# Set RATELIMIT_ENABLED=0 in your test environment if the mock tests log in
+# more than 5 times a minute.
+app.config["RATELIMIT_ENABLED"] = os.getenv("RATELIMIT_ENABLED", "1") != "0"
+limiter = Limiter(
+    get_remote_address,
+    app=app,
+    default_limits=["300 per hour"],
+    storage_uri="memory://",
+)
+# ==== END FIX 3 ====
+
 MEMBER_TEMPLATES = {
     "member": "member.html",
     "tasks": "task.html",
@@ -82,6 +102,33 @@ def normalize_api_response(response):
                 response.set_data(app.json.dumps(data))
         response.headers["Cache-Control"] = "no-store"
     return response
+
+
+# ==== SECURITY FIX 1 (ADDED): security response headers + CSP ====
+# Defends against clickjacking, MIME sniffing and (via the CSP) makes XSS much
+# harder, which also protects the login token kept in sessionStorage.
+# If a page breaks, open the browser console: "Refused to load ..." tells you
+# which source to add to the CSP. Do NOT add 'unsafe-inline' to script-src.
+@app.after_request
+def add_security_headers(response):
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    if request.is_secure:
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; "
+        "script-src 'self'; "
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+        "font-src 'self' https://fonts.gstatic.com; "
+        "img-src 'self' data: https:; "
+        "connect-src 'self'; "
+        "object-src 'none'; "
+        "base-uri 'self'; "
+        "frame-ancestors 'none'"
+    )
+    return response
+# ==== END FIX 1 ====
 
 
 @app.errorhandler(HTTPException)
@@ -196,6 +243,22 @@ def valid_uuid(value):
 
     except (ValueError, TypeError, AttributeError):
         return False
+
+
+# ==== SECURITY FIX 4 (ADDED): verify uploaded bytes really are an image ====
+# The old code only checked the file extension, so a file renamed to .png
+# would pass. Pillow opens the actual bytes and verify() rejects corrupt or
+# non-image data.
+def is_real_image(file_storage):
+    try:
+        img = Image.open(file_storage.stream)
+        img.verify()
+        return img.format in {"JPEG", "PNG", "WEBP"}
+    except Exception:
+        return False
+    finally:
+        file_storage.stream.seek(0)
+# ==== END FIX 4 ====
 
 
 def read_text_fields(allowed, *, required=(), allow_blank=()):
@@ -393,6 +456,7 @@ def health():
 # ==================================================
 
 @app.route("/api/login", methods=["POST"])
+@limiter.limit("5 per minute")  # ADDED (fix 3): blocks password brute-forcing / credential stuffing
 def login():
     data = request.get_json(silent=True)
 
@@ -433,6 +497,7 @@ def login():
 
 @app.route("/api/register", methods=["POST"])
 @app.route("/api/signup", methods=["POST"])
+@limiter.limit("5 per hour")  # ADDED (fix 3): stops mass fake-account creation
 def register():
     """
     Registration is temporarily paused until CIC's
@@ -540,6 +605,7 @@ def logout():
 
 
 @app.route("/api/reset-password", methods=["POST"])
+@limiter.limit("3 per minute")  # ADDED (fix 3): stops reset-email spam
 def reset_password():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
@@ -1116,6 +1182,13 @@ def upload_photo_api(task_id):
             "error": "Only JPG, PNG and WEBP images are allowed"
         }), 400
 
+    # ==== SECURITY FIX 4 (ADDED): check the real file contents, not just the name ====
+    if not is_real_image(photo):
+        return jsonify({
+            "error": "File is not a valid JPG, PNG or WEBP image"
+        }), 400
+    # ==== END FIX 4 ====
+
     try:
         # A missing/finished assignment is a client-side workflow conflict,
         # rather than a Storage failure. RLS and the user ID scope this lookup.
@@ -1236,4 +1309,8 @@ def verify_delivery_api(assignment_id):
 # ==================================================
 
 if __name__ == "__main__":
-    app.run(debug=True, port=5050)
+    # ==== SECURITY FIX 2 (CHANGED): debug was hard-coded to True ====
+    # debug=True exposes the Werkzeug debugger (remote code execution) and
+    # stack traces. It is now off unless you set FLASK_DEBUG=1 locally.
+    app.run(debug=os.getenv("FLASK_DEBUG") == "1", port=5050)
+    # ==== END FIX 2 ====
