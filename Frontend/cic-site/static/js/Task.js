@@ -67,14 +67,14 @@
     taskList.innerHTML = matches.map(taskCard).join('');
     taskEmpty.textContent = query
       ? 'No tasks match your search.'
-      : (isAdmin ? 'No tasks yet. Use "+ New task" to add one.' : 'No open tasks right now.');
+      : (isAdmin ? 'No active tasks. Use "+ New task" to add one.' : 'No open tasks right now.');
     taskEmpty.hidden = matches.length > 0;
   }
 
   async function loadTasks() {
     const tasksRes = await api.request('/api/tasks');
     if (tasksRes.ok && Array.isArray(tasksRes.tasks)) {
-      allTasks = tasksRes.tasks;
+      allTasks = isAdmin ? tasksRes.tasks.filter(task => task.status !== 'completed') : tasksRes.tasks;
       renderTasks();
       return true;
     }

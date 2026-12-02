@@ -326,7 +326,15 @@ const click = (list, selector, id) =>
   list.click({ target: { closest: s => (s === selector ? { dataset: { id } } : null) } });
 
 test('approving a delivery asks first, sends approved=true, and reloads both lists', async () => {
-  const { calls, reviewList, status } = await openTasks({ role: 'admin', submissions: SUBMISSIONS });
+  const delivery = { id: 'd1', title: 'Food delivery', status: 'in_progress' };
+  const { calls, reviewList, status, taskList } = await openTasks({
+    role: 'admin', submissions: SUBMISSIONS,
+    tasks: [delivery, { id: 'd2', title: 'Open delivery', status: 'open' }],
+    respond(url) {
+      if (url.endsWith('/verify')) delivery.status = 'completed';
+    },
+  });
+  assert.match(taskList.innerHTML, /Food delivery/);
   click(reviewList, '.btn-approve', 's1');
   await settle();
   const verify = calls.find(call => call.url === '/api/assignments/s1/verify');
@@ -337,6 +345,8 @@ test('approving a delivery asks first, sends approved=true, and reloads both lis
     { url: '/api/tasks', method: 'GET' },
   ]);
   assert.equal(status.textContent, 'Delivery approved.');
+  assert.doesNotMatch(taskList.innerHTML, /Food delivery/);
+  assert.match(taskList.innerHTML, /Open delivery/);
 });
 
 test('rejecting a delivery sends approved=false', async () => {
