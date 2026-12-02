@@ -57,42 +57,42 @@ class Assignment:
         Assigns a task to a volunteer.
         Creates an assignment row and marks the task as in_progress.
         """
-        # ==== SECURITY FIX 6 (CHANGED): atomic claim, fixes a race condition ====
-        # OLD: read status -> insert assignment -> update task. Two volunteers
-        # clicking at the same moment could both pass the "is it open?" check
-        # and both get the task.
-        # NEW: one UPDATE that only succeeds if the task is still open. Only one
-        # request can win; the other gets zero rows back and is rejected.
+        # ==== FIX 6 (CHANGED, revised): same behavior as the original code ====
+        # Volunteers have no UPDATE policy on the tasks table, so an approach that
+        # claims the task first with an UPDATE would match zero rows and every pick
+        # would fail. This method therefore inserts the assignment first, like the
+        # original code. The status update at the end is a harmless fallback: row
+        # level security ignores it for volunteers.
+        # RECOMMENDED (database side, not applied): the unique index
+        # one_active_assignment_per_task and the sync_task_status trigger in
+        # Supabase/security_hardening.sql. Until they are applied, two volunteers
+        # clicking at the same moment can still both be assigned the same task.
         try:
-            claimed = (
+            # make sure the task is still open before picking it
+            task = (
                 self.supabase.table("tasks")
-                .update({"status": "in_progress"})
+                .select("status, deleted_at")
                 .eq("id", task_id)
-                .eq("status", "open")
-                .is_("deleted_at", "null")
+                .single()
                 .execute()
             )
-            if not claimed.data:
+            if task.data["status"] != "open" or task.data["deleted_at"]:
                 logger.info("Pick failed: this task is no longer available.")
                 return None
-
-            try:
-                assignment = (
-                    self.supabase.table("assignments")
-                    .insert({
-                        "task_id": task_id,
-                        "volunteer_id": user_id,
-                        "status": "assigned"
-                    })
-                    .execute()
-                )
-            except Exception:
-                # Roll the task back to open so it is not stuck "in_progress".
-                self.supabase.table("tasks") \
-                    .update({"status": "open"}) \
-                    .eq("id", task_id) \
-                    .execute()
-                raise
+            assignment = (
+                self.supabase.table("assignments")
+                .insert({
+                    "task_id": task_id,
+                    "volunteer_id": user_id,
+                    "status": "assigned"
+                })
+                .execute()
+            )
+            self.supabase.table("tasks") \
+                .update({"status": "in_progress"}) \
+                .eq("id", task_id) \
+                .eq("status", "open") \
+                .execute()
 
             return assignment.data
 
