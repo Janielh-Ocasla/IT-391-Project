@@ -1,10 +1,23 @@
 import os
-import mimetypes
+import uuid  # ADDED (fix 7): random storage filenames
+import logging  # ADDED (fix 5): replaces print()
 from datetime import datetime, timezone
 from supabase import create_client, Client
 from dotenv import load_dotenv
 
 load_dotenv()
+
+logger = logging.getLogger(__name__)  # ADDED (fix 5)
+
+# ADDED (fix 7): only these image types are ever stored, with a fixed content type
+# instead of guessing it from whatever filename the user sent.
+ALLOWED_PHOTO_TYPES = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+}
+
 
 class Assignment:
     """
@@ -35,48 +48,60 @@ class Assignment:
                 .execute()
             )
             return profile.data["role"] == "admin"
-        except Exception as e:
-            print(f"Role check failed: {e}")
+        except Exception:
+            logger.exception("Role check failed")  # CHANGED (fix 5)
             return False
 
-    def pick_task(self, user_id, task_id): 
+    def pick_task(self, user_id, task_id):
         """
         Assigns a task to a volunteer.
         Creates an assignment row and marks the task as in_progress.
         """
+        # ==== SECURITY FIX 6 (CHANGED): atomic claim, fixes a race condition ====
+        # OLD: read status -> insert assignment -> update task. Two volunteers
+        # clicking at the same moment could both pass the "is it open?" check
+        # and both get the task.
+        # NEW: one UPDATE that only succeeds if the task is still open. Only one
+        # request can win; the other gets zero rows back and is rejected.
         try:
-            # make sure the task is still open before picking it
-            task = (
+            claimed = (
                 self.supabase.table("tasks")
-                .select("status, deleted_at")
+                .update({"status": "in_progress"})
                 .eq("id", task_id)
-                .single()
+                .eq("status", "open")
+                .is_("deleted_at", "null")
                 .execute()
             )
-            if task.data["status"] != "open" or task.data["deleted_at"]:
-                print("Pick failed: this task is no longer available.")
+            if not claimed.data:
+                logger.info("Pick failed: this task is no longer available.")
                 return None
-            assignment = (
-                self.supabase.table("assignments")
-                .insert({
-                    "task_id": task_id,
-                    "volunteer_id": user_id,
-                    "status": "assigned"
-                })
-                .execute()
-            )
-            self.supabase.table("tasks") \
-                .update({"status": "in_progress"}) \
-                .eq("id", task_id) \
-                .execute()
+
+            try:
+                assignment = (
+                    self.supabase.table("assignments")
+                    .insert({
+                        "task_id": task_id,
+                        "volunteer_id": user_id,
+                        "status": "assigned"
+                    })
+                    .execute()
+                )
+            except Exception:
+                # Roll the task back to open so it is not stuck "in_progress".
+                self.supabase.table("tasks") \
+                    .update({"status": "open"}) \
+                    .eq("id", task_id) \
+                    .execute()
+                raise
 
             return assignment.data
 
-        except Exception as e:
-            print(f"Task assignment failed: {e}")
+        except Exception:
+            logger.exception("Task assignment failed")  # CHANGED (fix 5)
             return None
+        # ==== END FIX 6 ====
 
-    def cancel_task(self, user_id, task_id): 
+    def cancel_task(self, user_id, task_id):
         """
         Cancels a volunteer's assignment.
         Updates assignment status and resets task status.
@@ -92,7 +117,7 @@ class Assignment:
             )
 
             if not assignment.data:
-                print("Cancel failed: no assignment found for this user.")
+                logger.info("Cancel failed: no assignment found for this user.")  # CHANGED (fix 5)
                 return None
 
             assignment_id = assignment.data[0]["id"]
@@ -112,8 +137,8 @@ class Assignment:
 
             return {"message": "Task cancelled"}
 
-        except Exception as e:
-            print(f"Task cancel failed: {e}")
+        except Exception:
+            logger.exception("Task cancel failed")  # CHANGED (fix 5)
             return None
 
     def upload_photo(self, user_id, task_id, file_path):
@@ -121,10 +146,10 @@ class Assignment:
         Volunteer uploads the delivery photo as proof.
         Photo can be retaken until submitted
         """
-        #NOTE: only one photo is allowed per assignment, so if the volunteer uploads a new photo, it will overwrite the previous one
-        
+        # NOTE: only one photo is allowed per assignment, so if the volunteer uploads a new photo, it will overwrite the previous one
+
         try:
-        # Find the volunteer's active assignment
+            # Find the volunteer's active assignment
             assignment = (
                 self.supabase.table("assignments")
                 .select("id, status")
@@ -137,23 +162,19 @@ class Assignment:
 
             assignment_id = assignment.data["id"]
 
-            # Get the photo's file name and type
-            file_name = os.path.basename(file_path)
-            content_type = (
-                mimetypes.guess_type(file_name)[0]
-                or "application/octet-stream"
-            )
+            # ==== SECURITY FIX 7 (CHANGED): don't trust the user's filename ====
+            # OLD: the user-supplied filename was put into the storage path and
+            #      the content type was guessed from it.
+            # NEW: only a whitelisted extension is kept; the name itself is a
+            #      random UUID and the content type comes from a fixed map.
+            ext = os.path.splitext(os.path.basename(file_path))[1].lower()
+            content_type = ALLOWED_PHOTO_TYPES.get(ext)
+            if content_type is None:
+                logger.warning("Photo upload rejected: unsupported file type")
+                return None
 
-            # Create a unique path for the photo to not overwrite previous uploads
-            timestamp = datetime.now(timezone.utc).strftime(
-                "%Y%m%d%H%M%S%f"
-            )
-            
-            #store the photo in a folder named after the user and assignment, with a timestamp to avoid overwriting
-            photo_path = (
-                f"{user_id}/{assignment_id}/"
-                f"{timestamp}_{file_name}"
-            )
+            photo_path = f"{user_id}/{assignment_id}/{uuid.uuid4().hex}{ext}"
+            # ==== END FIX 7 ====
 
             # Upload the photo to Supabase Storage
             with open(file_path, "rb") as photo:
@@ -170,8 +191,8 @@ class Assignment:
 
             return photo_path
 
-        except Exception as e:
-            print(f"Photo upload failed: {e}")
+        except Exception:
+            logger.exception("Photo upload failed")  # CHANGED (fix 5)
             return None
 
     def submit_task(self, user_id, task_id):
@@ -193,7 +214,7 @@ class Assignment:
 
             # Check that a photo was uploaded
             if not assignment.data["photo_path"]:
-                print("Submit failed: upload a photo first.")
+                logger.info("Submit failed: upload a photo first.")  # CHANGED (fix 5)
                 return None
 
             # Update the assignment status to submitted and record the submission time
@@ -211,10 +232,9 @@ class Assignment:
             # Return the updated assignment data
             return result.data
 
-        except Exception as e:
-            print(f"Task submission failed: {e}")
+        except Exception:
+            logger.exception("Task submission failed")  # CHANGED (fix 5)
             return None
- 
 
     def verify_delivery(self, admin_id, assignment_id, approved):
         """
@@ -224,12 +244,12 @@ class Assignment:
         try:
             # Check if the user is an admin for verification
             if not self.is_admin(admin_id):
-                print("Verification failed: admin access required.")
+                logger.warning("Verification failed: admin access required.")  # CHANGED (fix 5)
                 return None
 
             # Check if the assignment is in submitted status
             assignment = (
-                #find the assignment using its ID and get the details
+                # find the assignment using its ID and get the details
                 self.supabase.table("assignments")
                 .select("id, task_id, status")
                 .eq("id", assignment_id)
@@ -246,19 +266,28 @@ class Assignment:
             else:
                 # Rejected tasks are sent back to assigned for volunteer to resubmit
                 new_status = "assigned"
-            
+
             # update the status, who reviewed it, and the review timestamp
+            update_fields = {
+                "status": new_status,
+                "reviewed_by": admin_id,
+                "reviewed_at": datetime.now(
+                    timezone.utc
+                ).isoformat(),
+                "submitted_at": None if not approved else
+                    datetime.now(timezone.utc).isoformat()
+            }
+            # ==== FIX 8 (CHANGED, logic): on rejection clear the old photo ====
+            # OLD: after a rejection the old photo_path stayed set, so the
+            # volunteer could re-submit the same rejected photo without
+            # uploading a new one.
+            if not approved:
+                update_fields["photo_path"] = None
+            # ==== END FIX 8 ====
+
             result = (
                 self.supabase.table("assignments")
-                .update({
-                    "status": new_status,
-                    "reviewed_by": admin_id,
-                    "reviewed_at": datetime.now(
-                        timezone.utc
-                    ).isoformat(),
-                    "submitted_at": None if not approved else
-                        datetime.now(timezone.utc).isoformat()
-                })
+                .update(update_fields)
                 .eq("id", assignment_id)
                 .execute()
             )
@@ -271,8 +300,8 @@ class Assignment:
 
             return result.data
 
-        except Exception as e:
-            print(f"Delivery verification failed: {e}")
+        except Exception:
+            logger.exception("Delivery verification failed")  # CHANGED (fix 5)
             return None
 
     def track_task_status(self, user_id):
@@ -284,7 +313,7 @@ class Assignment:
             admin = self.is_admin(user_id)
 
             query = (
-                #see all assignments with task details (title and status)
+                # see all assignments with task details (title and status)
                 self.supabase.table("assignments")
                 .select("*, tasks(title, status)")
             )
@@ -296,6 +325,6 @@ class Assignment:
             result = query.execute()
             return result.data
 
-        except Exception as e:
-            print(f"Task status lookup failed: {e}")
+        except Exception:
+            logger.exception("Task status lookup failed")  # CHANGED (fix 5)
             return None

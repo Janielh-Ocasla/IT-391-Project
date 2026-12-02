@@ -1,8 +1,12 @@
 import os
+import logging  # ADDED (fix 5): replaces print() so errors go to the log, not raw stdout
 from supabase import create_client, Client
 from dotenv import load_dotenv
 
 load_dotenv()
+
+logger = logging.getLogger(__name__)  # ADDED (fix 5)
+
 
 class Account:
     """
@@ -15,54 +19,8 @@ class Account:
             os.environ.get("SUPABASE_PUBLISHABLE_KEY")
         )
 
-    # def create_account(self, email, password, first_name, last_name, phone):
-    #     """
-    #     Creates a new account
-
-    #     :param email: user's email address
-    #     :param password: user's password
-    #     :param first_name: user's first name
-    #     :param last_name: user's last name
-    #     :param phone: user's phone number
-    #     :return: True if account created, False otherwise
-    #     """
-    #     try:
-    #         # clean and normalize user inputs
-    #         email = email.strip().lower()
-    #         first_name = first_name.strip()
-    #         last_name = last_name.strip()
-    #         phone = phone.strip()
-
-    #         # check required information
-    #         if not email or not password or not first_name or not last_name:
-    #             print("Account creation failed: Required information is missing")
-    #             return False
-
-    #         # create the account in Supabase
-    #         response = self.supabase.auth.sign_up({
-    #             "email": email,
-    #             "password": password
-    #         })
-    #         if response.user is None:
-    #             print("Account creation failed.")
-    #             return False
-
-    #         # store user information in the profiles
-    #         profile_data = {
-    #             "id": response.user.id,
-    #             "email": email,
-    #             "first_name": first_name,
-    #             "last_name": last_name,
-    #             "phone": phone,
-    #             "role": "volunteer"
-    #         }
-    #         self.supabase.table("profiles").insert(profile_data).execute()
-    #         print("Account created successfully.")
-    #         return True
-
-    #     except Exception as e:
-    #         print(f"An error occurred during account creation: {e}")
-    #         return False
+    # CHANGED (cleanup): the old commented-out create_account() block was removed.
+    # It is still in your git history if you ever need it.
     def create_account(self, email, password, first_name, last_name, phone):
         try:
             email = email.strip().lower()
@@ -73,6 +31,9 @@ class Account:
             if not email or not password or not first_name or not last_name:
                 return False
 
+            # NOTE (security): role is NOT sent here on purpose. Your Supabase
+            # profile-creation trigger must hard-code role = 'volunteer' and
+            # must never read 'role' from the signup metadata.
             response = self.supabase.auth.sign_up({
                 "email": email,
                 "password": password,
@@ -86,15 +47,16 @@ class Account:
             })
 
             if response.user is None:
-                print("Account registration was not accepted.")
+                logger.warning("Account registration was not accepted.")  # CHANGED (fix 5)
                 return False
 
-            print("Registration request accepted.")
+            logger.info("Registration request accepted.")  # CHANGED (fix 5)
             return True
 
-        except Exception as e:
-            print(f"Account creation failed: {e}")
+        except Exception:
+            logger.exception("Account creation failed")  # CHANGED (fix 5)
             return False
+
     def login(self, email, password):
         """
         Logs a user in and returns their role so the application knows which dashboard to show
@@ -112,7 +74,7 @@ class Account:
                 "password": password
             })
             if response.user is None:
-                print("Login failed: Invalid email or password")
+                logger.info("Login failed: invalid email or password")  # CHANGED (fix 5)
                 return False, None, None
 
             # get the user's role from the profiles table
@@ -124,11 +86,11 @@ class Account:
                 .execute()
             )
             role = profile.data["role"]
-            print(f"Login successful. Role:{role}")
+            logger.info("Login successful")  # CHANGED (fix 5): no longer prints the role
             return True, role, response.session
-        
-        except Exception as e:
-            print(f"Login failed: {e}")
+
+        except Exception:
+            logger.info("Login failed")  # CHANGED (fix 5): raw exception text no longer printed
             return False, None, None
 
     def logout(self):
@@ -140,10 +102,10 @@ class Account:
         try:
             # end the current session
             self.supabase.auth.sign_out()
-            print("Logged out successfully.")
+            logger.info("Logged out successfully.")  # CHANGED (fix 5)
             return True
-        except Exception as e:
-            print(f"Error during logout: {e}")
+        except Exception:
+            logger.exception("Error during logout")  # CHANGED (fix 5)
             return False
 
     def reset_password(self, email):
@@ -156,13 +118,17 @@ class Account:
         try:
             response = self.supabase.auth.reset_password_for_email(email)
             return response
-        except Exception as e:
-            print(f"Password reset failed: {e}")
+        except Exception:
+            logger.exception("Password reset failed")  # CHANGED (fix 5)
             return None
 
     def update_profile(self, user_id, email=None, first_name=None, last_name=None, phone=None):
         """
         Updates the user's profile information.
+
+        SECURITY NOTE: the Flask route only allows first_name, last_name and
+        phone, so email (and role) can never be changed through the API. Keep it
+        that way; changing email should require re-confirmation.
 
         :param user_id: ID of the user whose profile is being updated
         :param email: new email address
@@ -195,6 +161,6 @@ class Account:
             ).eq("id", user_id).execute()
             return response.data
 
-        except Exception as e:
-            print("Profile update failed:", e)
+        except Exception:
+            logger.exception("Profile update failed")  # CHANGED (fix 5)
             return None
