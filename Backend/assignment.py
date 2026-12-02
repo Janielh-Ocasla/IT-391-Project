@@ -328,3 +328,82 @@ class Assignment:
         except Exception:
             logger.exception("Task status lookup failed")  # CHANGED (fix 5)
             return None
+
+    # ==== ADDED (admin review panel): deliveries waiting for an admin ====
+    def list_submitted(self, admin_id):
+        """
+        Admin only. Returns submitted deliveries (oldest first) with the task
+        title and the volunteer's name, so an admin can review them.
+        """
+        try:
+            if not self.is_admin(admin_id):
+                logger.warning("Submitted list denied: admin access required.")
+                return None
+
+            rows = (
+                self.supabase.table("assignments")
+                .select("id, task_id, volunteer_id, submitted_at, photo_path, tasks(title)")
+                .eq("status", "submitted")
+                .order("submitted_at")
+                .execute()
+            ).data or []
+
+            names = {}
+            volunteer_ids = list({row["volunteer_id"] for row in rows})
+            if volunteer_ids:
+                people = (
+                    self.supabase.table("profiles")
+                    .select("id, first_name, last_name, email")
+                    .in_("id", volunteer_ids)
+                    .execute()
+                ).data or []
+                for person in people:
+                    full = " ".join(
+                        part for part in (person.get("first_name"), person.get("last_name")) if part
+                    ).strip()
+                    names[person["id"]] = full or person.get("email") or "Volunteer"
+
+            return [
+                {
+                    "id": row["id"],
+                    "task_id": row["task_id"],
+                    "tasks": row.get("tasks"),
+                    "submitted_at": row.get("submitted_at"),
+                    "volunteer": names.get(row["volunteer_id"], "Volunteer"),
+                    "has_photo": bool(row.get("photo_path")),
+                }
+                for row in rows
+            ]
+
+        except Exception:
+            logger.exception("Submitted deliveries lookup failed")
+            return None
+
+    def photo_url(self, admin_id, assignment_id):
+        """
+        Admin only. Returns a short-lived (5 minute) link to a delivery photo.
+        Needs a Storage policy that lets admins read the task-photo bucket.
+        """
+        try:
+            if not self.is_admin(admin_id):
+                logger.warning("Photo link denied: admin access required.")
+                return None
+
+            row = (
+                self.supabase.table("assignments")
+                .select("photo_path")
+                .eq("id", assignment_id)
+                .single()
+                .execute()
+            )
+            path = row.data.get("photo_path") if row.data else None
+            if not path:
+                return None
+
+            signed = self.supabase.storage.from_("task-photo").create_signed_url(path, 300)
+            return signed.get("signedURL") or signed.get("signedUrl")
+
+        except Exception:
+            logger.exception("Photo link failed")
+            return None
+    # ==== END ADDED ====

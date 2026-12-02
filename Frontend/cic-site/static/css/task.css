@@ -66,10 +66,11 @@
 .task-status { min-height: 1.3em; margin: 0 0 16px; text-align: center; color: var(--muted); }
 .task-status.error { color: #c00; }
 
-/* ---------- Two-column panels ---------- */
+/* ---------- Panel ---------- */
+/* CHANGED: was two columns (tasks + community events). Now a single column. */
 .task-columns {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 1fr;
   gap: 28px;
 }
 .task-panel {
@@ -86,8 +87,17 @@
   border-bottom: 2px solid var(--accent);
   padding-bottom: 8px;
 }
-.panel-body { display: grid; gap: 14px; }
+/* CHANGED: the full-width panel shows task cards in a responsive grid */
+.panel-body {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 14px;
+}
 .panel-empty { margin: 12px 0 0; color: var(--muted); font-size: 0.95rem; }
+
+/* ADDED: volunteers see Available Tasks next to My Tasks */
+.task-columns.has-side { grid-template-columns: 1fr 1fr; }
+.task-columns.has-side .panel-body { grid-template-columns: 1fr; }
 
 /* ---------- Cards inside the panels ---------- */
 .task-card {
@@ -116,13 +126,83 @@
 .task-card .btn-pick:hover { background: var(--accent-dark); }
 .task-card .btn-pick:disabled { opacity: 0.6; cursor: default; }
 
+/* ---------- ADDED: admin create / edit ---------- */
+.task-admin-bar { margin: 0 0 16px; }
+
+/* The "+ New task" and "Save task" buttons sit outside a card, so they need
+   their own copy of the pill-button style. */
+.task-admin-bar .btn-pick,
+.task-form .btn-pick {
+  display: inline-block;
+  font: inherit;
+  font-weight: 600;
+  border: none;
+  border-radius: 999px;
+  padding: 8px 18px;
+  background: var(--accent);
+  color: #fff;
+  cursor: pointer;
+}
+.task-admin-bar .btn-pick:hover,
+.task-form .btn-pick:hover { background: var(--accent-dark); }
+.task-form .btn-pick:disabled { opacity: 0.6; cursor: default; }
+
+.task-form {
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 16px 18px;
+  margin: 0 0 16px;
+}
+.task-form h3 { margin: 0 0 12px; font-size: 1.05rem; color: var(--text); }
+.task-form label { display: block; margin-bottom: 12px; font-weight: 600; }
+.task-form input,
+.task-form textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 4px;
+  padding: 10px 12px;
+  font: inherit;
+  font-weight: 400;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  outline: none;
+}
+.task-form input:focus,
+.task-form textarea:focus {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 2px rgba(0, 116, 232, 0.25);
+}
+.task-form-actions { display: flex; gap: 10px; }
+
+.btn-secondary,
+.task-card .btn-edit {
+  display: inline-block;
+  font: inherit;
+  font-weight: 600;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  padding: 7px 16px;
+  background: #fff;
+  color: var(--accent);
+  cursor: pointer;
+}
+.btn-secondary:hover,
+.task-card .btn-edit:hover { background: var(--accent); color: #fff; }
+
+/* ADDED: buttons inside a "My Tasks" card */
+.my-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.btn-secondary { cursor: pointer; }
+
 @media (prefers-reduced-motion: reduce) {
   .task-card { transition: none; }
   .task-card:hover { transform: none; }
 }
 
-/* Stack to one column on narrow screens */
+/* Narrow screens */
 @media (max-width: 760px) {
-  .task-columns { grid-template-columns: 1fr; }
   .task-wrap { padding: 24px 16px 48px; }
+  .task-columns.has-side { grid-template-columns: 1fr; }
 }

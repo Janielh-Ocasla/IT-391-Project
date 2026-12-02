@@ -1233,6 +1233,49 @@ def upload_photo_api(task_id):
         }), 500
 
 # ==========================================
+# ASSIGNMENTS - ADMIN REVIEW LIST (ADDED)
+# ==========================================
+
+@app.route("/api/assignments/submitted", methods=["GET"])
+def submitted_assignments_api():
+    manager = Assignment()
+
+    admin_id, error = authenticate(manager, required_role="admin")
+    if error is not None:
+        return error
+
+    try:
+        rows = manager.list_submitted(admin_id)
+        if rows is None:
+            return jsonify({"error": "Failed to load deliveries to review"}), 500
+        return jsonify({"submissions": rows}), 200
+    except Exception:
+        app.logger.exception("Failed to list submitted deliveries")
+        return jsonify({"error": "Internal server error"}), 500
+
+
+@app.route("/api/assignments/<assignment_id>/photo", methods=["GET"])
+def assignment_photo_api(assignment_id):
+    manager = Assignment()
+
+    admin_id, error = authenticate(manager, required_role="admin")
+    if error is not None:
+        return error
+
+    if not valid_uuid(assignment_id):
+        return jsonify({"error": "Invalid assignment ID"}), 400
+
+    try:
+        url = manager.photo_url(admin_id, str(UUID(assignment_id)))
+        if not url:
+            return jsonify({"error": "Photo not available"}), 404
+        return jsonify({"url": url}), 200
+    except Exception:
+        app.logger.exception("Failed to create photo link")
+        return jsonify({"error": "Internal server error"}), 500
+
+
+# ==========================================
 # ASSIGNMENTS - ADMIN VERIFICATION
 # ==========================================
 
