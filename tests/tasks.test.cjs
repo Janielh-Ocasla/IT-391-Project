@@ -27,7 +27,7 @@ class FakeFormData {
   append(key, value) { this.entries.push([key, value]); }
 }
 
-const TASKS = [{ id: 'delivery-1', title: '<img src=x onerror=alert(1)>', location: 'Pantry', description: 'Bring boxes' }];
+const TASKS = [{ id: 'delivery-1', title: '<img src=x onerror=alert(1)>', location: 'Pantry', description: 'Bring boxes', status: 'open', estimated_hours: 2}];
 
 // role: 'volunteer' or 'admin'. Volunteers get the "My Tasks" panel; admins do not.
 async function openTasks({ role = 'volunteer', tasks = TASKS, assignments = [], submissions = [], respond, confirm = () => true, open } = {}) {
@@ -239,6 +239,7 @@ test('an admin can create a task', async () => {
   assert.equal(form.hidden, false);
   form.querySelector('#task-form-title').value = '  Deliver boxes  ';
   form.querySelector('#task-form-desc').value = 'Bring to Elm St';
+  form.querySelector('#task-form-hours').value = '2';
   await form.submit({ preventDefault() {} });
   await settle();
 
@@ -246,7 +247,7 @@ test('an admin can create a task', async () => {
   assert.equal(create.length, 1);
   assert.equal(create[0].url, '/api/tasks');
   assert.equal(create[0].method, 'POST');
-  assert.deepEqual(plain(create[0].body), { title: 'Deliver boxes', description: 'Bring to Elm St' });
+  assert.deepEqual(plain(create[0].body), { title: 'Deliver boxes', description: 'Bring to Elm St', estimated_hours: 2 });
   assert.equal(form.hidden, true);
   // The list reloads after saving.
   assert.deepEqual(requests(calls).at(-1), { url: '/api/tasks', method: 'GET' });
@@ -270,8 +271,10 @@ test('an admin can edit a task', async () => {
   assert.equal(form.hidden, false);
   assert.equal(form.querySelector('#task-form-title').value, '<img src=x onerror=alert(1)>');
   assert.equal(form.querySelector('#task-form-desc').value, 'Bring boxes');
+  assert.equal(form.querySelector('#task-form-hours').value, 2);
 
   form.querySelector('#task-form-title').value = 'Deliver boxes to Elm St';
+  form.querySelector('#task-form-hours').value = '3.5';
   await form.submit({ preventDefault() {} });
   await settle();
 
@@ -279,7 +282,7 @@ test('an admin can edit a task', async () => {
   assert.equal(edit.length, 1);
   assert.equal(edit[0].url, '/api/tasks/delivery-1');
   assert.equal(edit[0].method, 'PATCH');
-  assert.deepEqual(plain(edit[0].body), { title: 'Deliver boxes to Elm St', description: 'Bring boxes' });
+  assert.deepEqual(plain(edit[0].body), { title: 'Deliver boxes to Elm St', description: 'Bring boxes', estimated_hours: 3.5 });
   assert.equal(form.hidden, true);
 });
 
@@ -291,10 +294,105 @@ test('if saving fails, the form stays open and shows the error', async () => {
   const form = created.find(item => item.tag === 'form').el;
   created.find(item => item.tag === 'button').el.click();
   form.querySelector('#task-form-title').value = 'New task';
+  form.querySelector('#task-form-hours').value = '2';
   await form.submit({ preventDefault() {} });
   await settle();
   assert.equal(form.hidden, false);
   assert.equal(status.textContent, 'Admin access required');
+});
+
+test('an admin cannot save a task with an invalid estimated duration', async () => {
+  const { calls, created, status } = await openTasks({ role: 'admin' });
+  const form = created.find(item => item.tag === 'form').el;
+
+  created.find(item => item.tag === 'button').el.click();
+  form.querySelector('#task-form-title').value = 'New task';
+
+  for (const value of ['', '0', '-2', 'abc', 'Infinity']) {
+    form.querySelector('#task-form-hours').value = value;
+    await form.submit({ preventDefault() {} });
+
+    assert.deepEqual(posts(calls), []);
+    assert.equal(status.textContent, 'Estimated duration must be greater than zero.');
+    assert.equal(form.hidden, false);
+  }
+});
+
+test('estimated duration is displayed on task cards', async () => {
+  for (const role of ['admin', 'volunteer']) {
+    const { taskList } = await openTasks({ role });
+    assert.match(taskList.innerHTML, /2 hours/);
+  }
+});
+
+test('an admin can delete an open task', async () => {
+  const { calls, taskList, status } = await openTasks({ role: 'admin' });
+
+  assert.match(taskList.innerHTML, /btn-delete/);
+
+  const button = { dataset: { taskId: 'delivery-1' } };
+
+  taskList.click({
+    target: {
+      closest: selector => (selector === '.btn-delete' ? button : null)
+    }
+  });
+
+  await settle();
+
+  assert.deepEqual(requests(posts(calls)), [
+    { url: '/api/tasks/delivery-1', method: 'DELETE' }
+  ]);
+
+  assert.equal(status.textContent, 'Task deleted successfully.');
+});
+
+test('nothing is deleted if the admin cancels confirmation', async () => {
+  const { calls, taskList } = await openTasks({
+    role: 'admin',
+    confirm: () => false
+  });
+
+  taskList.click({
+    target: {
+      closest: selector => (
+        selector === '.btn-delete'
+          ? { dataset: { taskId: 'delivery-1' } }
+          : null
+      )
+    }
+  });
+
+  await settle();
+  assert.deepEqual(posts(calls), []);
+});
+
+test('an admin does not see a delete button for an in-progress task', async () => {
+  const { taskList } = await openTasks({
+    role: 'admin',
+    tasks: [{ ...TASKS[0], status: 'in_progress' }]
+  });
+
+  assert.doesNotMatch(taskList.innerHTML, /btn-delete/);
+});
+
+test('volunteers cannot access admin task deletion', async () => {
+  const { calls, taskList } = await openTasks({ role: 'volunteer' });
+
+  assert.doesNotMatch(taskList.innerHTML, /btn-delete/);
+
+  taskList.click({
+    target: {
+      closest: selector => (
+        selector === '.btn-delete'
+          ? { dataset: { taskId: 'delivery-1' } }
+          : null
+      )
+    }
+  });
+
+  await settle();
+  assert.deepEqual(posts(calls), []);
 });
 
 // ---------- Admin: review submitted deliveries ----------
