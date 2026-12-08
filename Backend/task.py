@@ -38,13 +38,14 @@ class Task:
             print(f"Role check failed: {e}")
             return False
 
-    def create_task(self, user_id, title, description=None):
+    def create_task(self, user_id, title, description=None, estimated_hours=None):
         """
         Creates a new task with status 'open' and can only be created by Admin.
 
         :param user_id: ID of the admin creating the task
         :param title: Title of the task
         :param description: description of the task
+        :param estimated_hours: estimated duration of the task in hours
         :return: the created task, or False on failure
         """
         try:
@@ -60,6 +61,7 @@ class Task:
             task_data = {
                 "title": title,
                 "description": (description or "").strip() or None,
+                "estimated_hours": estimated_hours,
                 "status": "open",
                 "created_by": user_id
             }
@@ -73,7 +75,7 @@ class Task:
             print(f"An error occurred during task creation: {e}")
             return False
 
-    def edit_task(self, user_id, task_id, title=None, description=None):
+    def edit_task(self, user_id, task_id, title=None, description=None, estimated_hours=None):
         """
         Updates the fields that are provided and can only be edited by admin.
 
@@ -81,6 +83,7 @@ class Task:
         :param task_id: ID of the task to edit
         :param title: new title for the task
         :param description: new description for the task
+        :param estimated_hours: new estimated duration of the task in hours
         :return: the updated task, None if not found, or False on failure
         """ 
         try:
@@ -97,6 +100,8 @@ class Task:
                 updates["title"] = title
             if description is not None:
                 updates["description"] = description.strip() or None
+            if estimated_hours is not None:
+                updates["estimated_hours"] = estimated_hours
             if not updates:
                 print("Nothing to update.")
                 return False
@@ -122,7 +127,7 @@ class Task:
 
     def delete_task(self, user_id, task_id):
         """
-        Marks a task as deleted (soft delete) and can only be done by admin.
+        Marks an open task as deleted (soft delete) and only admins can delete tasks.
 
         :param user_id: ID of the admin deleting the task
         :param task_id: ID of the task to delete
@@ -140,6 +145,7 @@ class Task:
                     "deleted_by": user_id
                 })
                 .eq("id", task_id)
+                .eq("status", "open")
                 .is_("deleted_at", "null")
                 .execute()
             )

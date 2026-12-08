@@ -126,7 +126,7 @@
 .task-card .btn-pick:hover { background: var(--accent-dark); }
 .task-card .btn-pick:disabled { opacity: 0.6; cursor: default; }
 
-/* ---------- ADDED: admin create / edit ---------- */
+/* ---------- ADDED: admin create, edit and delete ---------- */
 .task-admin-bar { margin: 0 0 16px; }
 
 /* The "+ New task" and "Save task" buttons sit outside a card, so they need
@@ -191,8 +191,27 @@
 }
 .btn-secondary:hover,
 .task-card .btn-edit:hover { background: var(--accent); color: #fff; }
+.task-card .btn-delete {
+  display: inline-block;
+  font: inherit;
+  font-weight: 600;
+  border: 1px solid #c62828;
+  border-radius: 999px;
+  padding: 7px 16px;
+  background: #fff;
+  color: #c62828;
+  cursor: pointer;
+}
+.task-card .btn-delete:hover {
+  background: #c62828;
+  color: #fff;
+}
+.task-card .btn-delete:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
 
-/* ADDED: buttons inside a "My Tasks" card */
+/* ---------- Task card action buttons ---------- */
 .my-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .btn-secondary { cursor: pointer; }
 

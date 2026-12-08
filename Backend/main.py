@@ -1,4 +1,5 @@
 import os  # ADDED (fix 2/3): needed for the debug flag and rate-limit toggle
+import math
 from pathlib import Path
 from uuid import UUID
 from tempfile import TemporaryDirectory
@@ -282,6 +283,46 @@ def read_text_fields(allowed, *, required=(), allow_blank=()):
         fields[field] = value
     return fields
 
+def read_task_fields(*, creating=False):
+    data = request.get_json(silent=True)
+
+    if not isinstance(data, dict) or not data:
+        abort(400, description="Invalid JSON body")
+
+    allowed = {"title", "description", "estimated_hours"}
+
+    if data.keys() - allowed:
+        abort(400, description="Invalid task fields")
+
+    if creating and not {"title", "estimated_hours"} <= data.keys():
+        abort(400, description="Title and estimated hours are required")
+
+    fields = {}
+
+    for field, value in data.items():
+        if field == "estimated_hours":
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or value <= 0
+                or not math.isfinite(value)
+            ):
+                abort(400, description="Estimated hours must be a positive number")
+
+            fields[field] = value
+
+        else:
+            if not isinstance(value, str):
+                abort(400, description=f"{field} must be a string")
+
+            value = value.strip()
+
+            if field == "title" and not value:
+                abort(400, description="Title cannot be empty")
+
+            fields[field] = value
+
+    return fields
 
 # ==================================================
 # HOME
@@ -682,7 +723,7 @@ def create_task_api():
         if error is not None:
             return error
 
-        fields = read_text_fields(("title", "description"), required=("title",), allow_blank=("description",))
+        fields = read_task_fields(creating=True)
         task = manager.create_task(user_id, **fields)
         if not task:
             return jsonify({"error": "Failed to create task"}), 500
@@ -719,7 +760,7 @@ def task_detail_api(task_id):
                 return jsonify({"error": "Failed to delete task"}), 500
             return jsonify({"message": "Task deleted successfully"}), 200
         else:
-            fields = read_text_fields(("title", "description"), allow_blank=("description",))
+            fields = read_task_fields()
             task = manager.edit_task(user_id, task_id, **fields)
 
         if task is None:
