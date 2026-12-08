@@ -26,6 +26,7 @@
   let titleInput = null;
   let descInput = null;
   let saveBtn = null;
+  let hoursInput = null;
 
   function esc(value) {
     const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -48,13 +49,24 @@
     const title = esc(task.title || task.name || 'Untitled task');
     const location = esc(task.location || task.address || 'Location TBD');
     const desc = esc(task.description || task.details || '');
+    const duration = task.estimated_hours != null
+      ? `${esc(task.estimated_hours)} hours`
+      : 'Not specified';
     return `
       <article class="task-card">
         <h3>${title}</h3>
         <p class="task-meta">📍 ${location}</p>
+        <p class="task-meta">Estimated duration: ${duration}</p>
         ${desc ? `<p class="task-desc">${desc}</p>` : ''}
         ${canPick ? `<button class="btn-pick" data-task-id="${id}">Pick up task</button>` : ''}
-        ${isAdmin ? `<button class="btn-edit" data-task-id="${id}">Edit</button>` : ''}
+        ${isAdmin ? `
+          <div class="my-actions">
+            <button class="btn-edit" data-task-id="${id}">Edit</button>
+            ${task.status === 'open' ? `
+              <button class="btn-delete" data-task-id="${id}">Delete</button>
+            ` : ''}
+          </div>
+        ` : ''}
       </article>`;
   }
 
@@ -263,13 +275,14 @@
     }
   }
 
-  // ---------- Admin: create and edit ----------
+  // ---------- Admin: create, edit & delete ----------
 
   function openForm(task) {
     editingId = task ? idOf(task) : null;
     form.querySelector('#task-form-heading').textContent = task ? 'Edit task' : 'New task';
     titleInput.value = task ? (task.title || task.name || '') : '';
     descInput.value = task ? (task.description || task.details || '') : '';
+    hoursInput.value = task ? (task.estimated_hours ?? '') : '';
     form.hidden = false;
     titleInput.focus();
   }
@@ -293,12 +306,16 @@
       <label>Description
         <textarea id="task-form-desc" rows="3" maxlength="2000"></textarea>
       </label>
+      <label>Estimated Duration (hours)
+        <input id="task-form-hours" type="number" min="0.01" step="0.01" placeholder="e.g. 1.5" required>
+      </label>
       <div class="task-form-actions">
         <button type="submit" id="task-form-save" class="btn-pick">Save task</button>
         <button type="button" id="task-form-cancel" class="btn-secondary">Cancel</button>
       </div>`;
     titleInput = form.querySelector('#task-form-title');
     descInput = form.querySelector('#task-form-desc');
+    hoursInput = form.querySelector('#task-form-hours');
     saveBtn = form.querySelector('#task-form-save');
 
     const bar = document.createElement('div');
@@ -322,7 +339,12 @@
         setStatus('A task needs a title.', true);
         return;
       }
-      const body = { title: title, description: descInput.value.trim() };
+      const estimatedHours = Number(hoursInput.value);
+      if (!Number.isFinite(estimatedHours) || estimatedHours <= 0) {
+        setStatus('Estimated duration must be greater than zero.', true);
+        return;
+      }
+      const body = {title: title, description: descInput.value.trim(), estimated_hours: estimatedHours};
       const wasEditing = editingId !== null;
       saveBtn.disabled = true;
       const result = wasEditing
@@ -339,6 +361,30 @@
     });
   }
 
+  async function deleteTask(taskId, button) {
+    if (!window.confirm('Are you sure you want to delete this task?')) return;
+
+    button.disabled = true;
+
+    try {
+      const result = await api.request(
+        `/api/tasks/${encodeURIComponent(taskId)}`,
+        { method: 'DELETE' }
+      );
+
+      if (result.ok) {
+        if (editingId === taskId) closeForm();
+        await refreshAll();
+        setStatus('Task deleted successfully.');
+      } else {
+        setStatus(result.error || 'Could not delete task.', true);
+      }
+    } catch (error) {
+      setStatus('Could not delete task.', true);
+    } finally {
+      button.disabled = false;
+    }
+  }
   // ---------- Start up ----------
 
   async function load() {
@@ -362,10 +408,17 @@
     }
     const edit = e.target.closest('.btn-edit');
     if (isAdmin && edit && edit.dataset.taskId) {
-      const task = allTasks.find(function (t) { return idOf(t) === edit.dataset.taskId; });
+      const task = allTasks.find(function (t) {
+        return idOf(t) === edit.dataset.taskId;
+      });
       if (task) openForm(task);
+      return;
     }
-  });
+    const remove = e.target.closest('.btn-delete');
+    if (isAdmin && remove && remove.dataset.taskId) {
+      deleteTask(remove.dataset.taskId, remove);
+    }
+  }); 
 
   if (myList) {
     myList.addEventListener('click', function (e) {
