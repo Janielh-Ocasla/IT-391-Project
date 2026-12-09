@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from urllib.parse import urlsplit
+from PIL import Image
 
 from Backend import main
 
@@ -218,7 +219,10 @@ class ApiTests(unittest.TestCase):
             self.check_json(self.client.post(path, headers=self.headers), 400)
             self.check_json(self.client.post(path, data={"photo": (io.BytesIO(b"data"), "photo.txt")}, headers=self.headers), 400)
             self.manager.upload_photo.return_value = f"{USER_ID}/{TASK_ID}/photo.png"
-            data = self.check_json(self.client.post(path, data={"photo": (io.BytesIO(b"image"), "photo.png")}, headers=self.headers), 200)
+            photo = io.BytesIO()
+            Image.new("RGB", (1, 1)).save(photo, format="PNG")
+            photo.seek(0)
+            data = self.check_json(self.client.post(path, data={"photo": (photo, "photo.png")}, headers=self.headers), 200)
             self.assertIn("photo_path", data)
             with patch.dict(main.app.config, MAX_CONTENT_LENGTH=100):
                 self.check_json(self.client.post(path, data={"photo": (io.BytesIO(b"x" * 200), "photo.png")}, headers=self.headers), 413)
