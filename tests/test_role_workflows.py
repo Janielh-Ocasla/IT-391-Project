@@ -1,7 +1,7 @@
 """Real CIC routes/managers with shared mock rows; no real network or database."""
 from contextlib import ExitStack, redirect_stdout
 from copy import deepcopy
-import base64
+from PIL import Image
 import io
 import unittest
 from unittest.mock import patch
@@ -10,9 +10,12 @@ from Backend import account, announcement, assignment, history, main, task
 from tests.support.mock_supabase import MockDatabase
 
 
-PNG = base64.b64decode(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN9sAAAAASUVORK5CYII="
-)
+def make_png():
+    buffer = io.BytesIO()
+    Image.new("RGB", (1, 1)).save(buffer, format="PNG")
+    return buffer.getvalue()
+
+PNG = make_png()
 
 
 class RoleWorkflowTests(unittest.TestCase):
@@ -371,7 +374,7 @@ class RoleWorkflowTests(unittest.TestCase):
 
     def test_admin_task_lifecycle_through_api(self):
         """Admin can publish, view, edit, and soft-delete a task through the API."""
-        created = self.call("POST", "/api/tasks", "admin", json={"title": " New task ", "description": " Details "})
+        created = self.call("POST", "/api/tasks", "admin", json={"title": " New task ", "description": " Details ", "estimated_hours": 2})
         self.assertEqual(created.status_code, 201)
         row = created.json["task"]
         self.assertEqual((row["title"], row["description"], row["status"]), ("New task", "Details", "open"))
